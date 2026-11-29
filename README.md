@@ -26,6 +26,9 @@ A serverless, GitOps-driven job application and tracking system. GitEmployed tre
 - 📤 **ESD Export**: A manually-triggered workflow ([ESD Export](https://github.com/menil/gitemployed-example/actions/workflows/esd-export.yml)) turns your `applied`/`in-loop` label history into a CSV or XLSX activity log — grouped weekly or monthly, with a configurable per-period row cap — for filing with a state unemployment department. Downloads as a workflow artifact; see [DEVELOPMENT.md](DEVELOPMENT.md#running-the-esd-export) for how to run it.
 - 📊 **Job Search Sankey Diagram**: A manually-triggered workflow ([Job Search Sankey](https://github.com/menil/gitemployed-example/actions/workflows/sankey.yml)) visualizes your job application funnel as a Sankey diagram. Renders an interactive Mermaid diagram directly in the GitHub Actions run summary and provides ready-to-copy [SankeyMATIC](https://sankeymatic.com/) text or artifact downloads. See [DEVELOPMENT.md](DEVELOPMENT.md#generating-a-job-search-sankey-diagram) for details.
 
+> [!TIP]
+> **Works with any GitHub-connected AI assistant:** Because your pipeline, job descriptions, and tailored resumes live in standard GitHub Issues, labels, and branches, no custom MCP server is needed. Use your AI assistant's GitHub connector (e.g. Claude, ChatGPT, Meta Muse...) and give it access to your job search repository for cross-issue digests (*"summarize my top `ready-to-apply` roles"*), mismatch pattern analysis, or interview prep using an issue and its `applications/*` branch.
+
 ---
 
 ## Getting Started
