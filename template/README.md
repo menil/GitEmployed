@@ -51,6 +51,10 @@ Each scraped job listing becomes a GitHub Issue. The AI triage engine scores eve
 
 An optional Kanban board for tracking your application lifecycle (Triage Pending → Ready to Apply → Applied → In Loop → Rejected). Requires [Project V2 setup](https://github.com/menil/gitemployed#enabling-projects-v2); without it, issue labels track state instead.
 
+### Connect Your Own AI Assistant
+
+Because your pipeline, job descriptions, and tailored resumes live in standard GitHub Issues, labels, and branches, you can connect an external AI assistant (e.g., Claude, ChatGPT, or Meta Muse) directly to this repository using its GitHub connector—no custom MCP server needed. Use it for cross-issue digests (*"summarize my top `ready-to-apply` roles"*), mismatch pattern analysis, or interview prep using an issue and its `applications/*` branch.
+
 ### [Secrets & Variables](https://github.com/__OWNER__/__REPO__/settings/secrets/actions)
 
 Configure these under **Settings > Secrets and variables > Actions**:
