@@ -31,6 +31,7 @@ from gitemployed.job_description import (
     NO_DESCRIPTION_PLACEHOLDER,
     is_missing_description,
 )
+from gitemployed.search_backoff import search_with_backoff
 from gitemployed.status_model import LABEL_TO_STATUS
 
 logger = logging.getLogger("job_scraper")
@@ -1242,7 +1243,8 @@ def run_scraper(
             if "linkedin" in platforms:
                 extra_kwargs["linkedin_fetch_description"] = False
 
-            jobs_df = scrape_fn(
+            jobs_df = search_with_backoff(
+                scrape_fn,
                 site_name=platforms,
                 search_term=query,
                 location=search_location,
@@ -1253,7 +1255,7 @@ def run_scraper(
                 **extra_kwargs,
             )
 
-            if jobs_df is None or jobs_df.empty:
+            if jobs_df.empty:
                 logger.info("No job postings found for query: '%s'", query)
             else:
                 logger.info("Found %d jobs for query: '%s'", len(jobs_df), query)
