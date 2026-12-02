@@ -39,7 +39,7 @@ on:
 # Auto-Format Resume can complete twice during bootstrap -- once for the
 # installer's initial commit, once for its own reformatting commit -- firing
 # this workflow_run trigger twice in quick succession. GITEMPLOYED_INITIALIZED
-# is only set once a scrape succeeds (up to 30 min later), so without this
+# is only set once a scrape succeeds (up to 45 min later), so without this
 # group the two runs' "check" jobs would both see it unset and both scrape
 # concurrently. cancel-in-progress: false means the second of those two runs
 # queues and waits rather than racing, so by the time it starts it always
@@ -123,7 +123,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/menil/gitemployed:slim
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
