@@ -14,6 +14,7 @@ from pathlib import Path
 
 from gitemployed.github_client import GitHubClient
 from gitemployed.loader import load_settings
+from gitemployed.schema import DEFAULT_ROTATION_DAYS
 from gitemployed.stale_cleaner import clean_stale_issues
 
 logger = logging.getLogger("clean_stale")
@@ -72,6 +73,17 @@ def main() -> None:
         ),
     )
 
+    parser.add_argument(
+        "--rotation-days",
+        "-r",
+        type=int,
+        default=None,
+        help=(
+            "Check each issue once per this many days; 1 checks all "
+            f"(overrides settings, default {DEFAULT_ROTATION_DAYS})."
+        ),
+    )
+
     args = parser.parse_args()
 
     is_dry = args.dry_run or os.environ.get("DRY_RUN", "").lower() in (
@@ -110,6 +122,12 @@ def main() -> None:
         args.delay if args.delay is not None else (cfg.request_delay if cfg else 0.0)
     )
 
+    rotation_days = (
+        args.rotation_days
+        if args.rotation_days is not None
+        else (cfg.rotation_days if cfg else DEFAULT_ROTATION_DAYS)
+    )
+
     # 2. Resolve GitHub credentials
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_PAT")
     repo = os.environ.get("GITHUB_REPOSITORY")
@@ -142,13 +160,16 @@ def main() -> None:
             limit=limit,
             include_bookmarked=include_bookmarked,
             request_delay=request_delay,
+            rotation_days=rotation_days,
         )
         logger.info(
-            "Summary: %d inspected, %d closed, %d active, %d inconclusive",
+            "Summary: %d inspected, %d closed, %d active, %d inconclusive, "
+            "%d unchecked (rate limited)",
             summary.inspected_count,
             summary.closed_count,
             summary.skipped_active_count,
             summary.skipped_inconclusive_count,
+            summary.skipped_rate_limited_count,
         )
     except Exception as e:
         logger.error("Failed to run stale issue cleanup: %s", e)

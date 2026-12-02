@@ -102,7 +102,9 @@ def test_clean_stale_issues_skips_bookmarked_by_default() -> None:
         }
     ]
 
-    summary = clean_stale_issues(client, days_inactive=30, include_bookmarked=False)
+    summary = clean_stale_issues(
+        client, days_inactive=30, include_bookmarked=False, rotation_days=1
+    )
     assert summary.inspected_count == 1
     assert summary.skipped_bookmarked_count == 1
     assert summary.closed_count == 0
@@ -126,7 +128,7 @@ def test_clean_stale_issues_skips_human_activity() -> None:
         }
     ]
 
-    summary = clean_stale_issues(client, days_inactive=30)
+    summary = clean_stale_issues(client, days_inactive=30, rotation_days=1)
     assert summary.inspected_count == 1
     assert summary.skipped_human_activity_count == 1
     assert summary.closed_count == 0
@@ -145,7 +147,7 @@ def test_clean_stale_issues_skips_missing_url() -> None:
     ]
     client.list_comments.return_value = []
 
-    summary = clean_stale_issues(client, days_inactive=30)
+    summary = clean_stale_issues(client, days_inactive=30, rotation_days=1)
     assert summary.inspected_count == 1
     assert summary.skipped_no_url_count == 1
     assert summary.closed_count == 0
@@ -178,7 +180,9 @@ def test_clean_stale_issues_skips_active_and_inconclusive(
         LivenessResult(status=JobLivenessStatus.INCONCLUSIVE, reason="HTTP 429"),
     ]
 
-    summary = clean_stale_issues(client, days_inactive=30, request_delay=0.0)
+    summary = clean_stale_issues(
+        client, days_inactive=30, request_delay=0.0, rotation_days=1
+    )
     assert summary.inspected_count == 2
     assert summary.skipped_active_count == 1
     assert summary.skipped_inconclusive_count == 1
@@ -203,7 +207,9 @@ def test_clean_stale_issues_liveness_exception_handled_gracefully(
     client.list_comments.return_value = []
     mock_liveness.side_effect = RuntimeError("Parser crashed")
 
-    summary = clean_stale_issues(client, days_inactive=30, request_delay=0.0)
+    summary = clean_stale_issues(
+        client, days_inactive=30, request_delay=0.0, rotation_days=1
+    )
     assert summary.inspected_count == 1
     assert summary.skipped_inconclusive_count == 1
     assert summary.closed_count == 0
@@ -227,7 +233,9 @@ def test_clean_stale_issues_dry_run(mock_liveness: MagicMock) -> None:
         status=JobLivenessStatus.CLOSED, reason="HTTP 404"
     )
 
-    summary = clean_stale_issues(client, days_inactive=30, dry_run=True)
+    summary = clean_stale_issues(
+        client, days_inactive=30, dry_run=True, rotation_days=1
+    )
     assert summary.inspected_count == 1
     assert summary.closed_count == 1
     assert summary.evaluations[0].action_taken == "dry_run_closed"
@@ -255,7 +263,9 @@ def test_clean_stale_issues_executes_closure(mock_liveness: MagicMock) -> None:
         status=JobLivenessStatus.CLOSED, reason="No longer accepting applications"
     )
 
-    summary = clean_stale_issues(client, days_inactive=30, dry_run=False)
+    summary = clean_stale_issues(
+        client, days_inactive=30, dry_run=False, rotation_days=1
+    )
     assert summary.inspected_count == 1
     assert summary.closed_count == 1
     assert summary.evaluations[0].action_taken == "closed"
@@ -297,7 +307,156 @@ def test_clean_stale_issues_paces_requests(
     )
 
     summary = clean_stale_issues(
-        client, days_inactive=30, request_delay=2.5, dry_run=True
+        client, days_inactive=30, request_delay=2.5, dry_run=True, rotation_days=1
     )
     assert summary.inspected_count == 2
     mock_sleep.assert_called_once_with(2.5)
+
+
+def _candidates(count: int) -> MagicMock:
+    client = MagicMock(spec=GitHubClient)
+    client.repo = "owner/repo"
+    issues = [
+        {
+            "number": n,
+            "title": f"Job {n}",
+            "body": f"- **Apply URL:** https://example.com/job/{n}",
+            "labels": [{"name": "ready-to-apply"}],
+        }
+        for n in range(1, count + 1)
+    ]
+    # Page like the real API, so an uncapped fetch terminates.
+    client.search_issues.side_effect = lambda query, per_page, page: issues[
+        (page - 1) * per_page : page * per_page
+    ]
+    client.list_comments.return_value = []
+    return client
+
+
+def _liveness(rate_limited: bool = False, exhausted: bool = False) -> LivenessResult:
+    return LivenessResult(
+        status=(
+            JobLivenessStatus.INCONCLUSIVE if exhausted else JobLivenessStatus.OPEN
+        ),
+        reason="test",
+        http_status=429 if exhausted else 200,
+        rate_limited=rate_limited or exhausted,
+    )
+
+
+@patch("gitemployed.stale_cleaner.time.sleep")
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_backoff_doubles_to_cap_then_decays(
+    mock_liveness: MagicMock, mock_sleep: MagicMock
+) -> None:
+    mock_liveness.side_effect = [_liveness(rate_limited=True)] * 5 + [
+        _liveness() for _ in range(5)
+    ]
+
+    summary = clean_stale_issues(_candidates(10), dry_run=True, rotation_days=1)
+
+    waits = [c.args[0] for c in mock_sleep.call_args_list]
+    assert waits == [1.0, 2.0, 4.0, 8.0, 8.0, 4.0, 2.0, 1.0]
+    assert summary.skipped_rate_limited_count == 0
+
+
+@patch("gitemployed.stale_cleaner.time.sleep")
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_sweep_stops_after_consecutive_exhausted_checks(
+    mock_liveness: MagicMock, mock_sleep: MagicMock
+) -> None:
+    mock_liveness.return_value = _liveness(exhausted=True)
+
+    summary = clean_stale_issues(_candidates(9), dry_run=True, rotation_days=1)
+
+    assert mock_liveness.call_count == 5
+    assert summary.skipped_inconclusive_count == 5
+    assert summary.skipped_rate_limited_count == 4
+
+
+@patch("gitemployed.stale_cleaner.time.sleep")
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_successful_check_resets_consecutive_count(
+    mock_liveness: MagicMock, mock_sleep: MagicMock
+) -> None:
+    blocked = [_liveness(exhausted=True) for _ in range(4)]
+    mock_liveness.side_effect = [*blocked, _liveness(), *blocked]
+
+    summary = clean_stale_issues(_candidates(9), dry_run=True, rotation_days=1)
+
+    assert mock_liveness.call_count == 9
+    assert summary.skipped_rate_limited_count == 0
+
+
+@patch("gitemployed.stale_cleaner.MAX_TOTAL_BACKOFF_SECONDS", 3.0)
+@patch("gitemployed.stale_cleaner.time.sleep")
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_sweep_stops_when_backoff_budget_is_spent(
+    mock_liveness: MagicMock, mock_sleep: MagicMock
+) -> None:
+    mock_liveness.return_value = _liveness(rate_limited=True)
+
+    summary = clean_stale_issues(_candidates(9), dry_run=True, rotation_days=1)
+
+    # Waits of 1s and 2s use up the 3s budget after three checks.
+    assert mock_liveness.call_count == 3
+    assert summary.skipped_rate_limited_count == 6
+
+
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_candidates_are_shuffled_before_checking(mock_liveness: MagicMock) -> None:
+    mock_liveness.return_value = _liveness()
+
+    summary = clean_stale_issues(
+        _candidates(3),
+        dry_run=True,
+        shuffle_fn=lambda items: items.reverse(),
+        rotation_days=1,
+    )
+
+    assert [e.issue_number for e in summary.evaluations] == [3, 2, 1]
+
+
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_rotation_checks_every_issue_exactly_once_per_cycle(
+    mock_liveness: MagicMock,
+) -> None:
+    mock_liveness.return_value = _liveness()
+    start = datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)
+
+    checked: list[int] = []
+    for day in range(7):
+        summary = clean_stale_issues(
+            _candidates(20),
+            dry_run=True,
+            rotation_days=7,
+            now=start + datetime.timedelta(days=day),
+        )
+        assert summary.inspected_count == len(summary.evaluations)
+        checked += [e.issue_number for e in summary.evaluations]
+
+    assert sorted(checked) == list(range(1, 21))
+
+
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_rotation_applies_limit_to_todays_group(mock_liveness: MagicMock) -> None:
+    mock_liveness.return_value = _liveness()
+    now = datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)
+
+    summary = clean_stale_issues(
+        _candidates(100), dry_run=True, rotation_days=7, limit=5, now=now
+    )
+
+    assert summary.inspected_count == 5
+    numbers = [e.issue_number for e in summary.evaluations]
+    assert {n % 7 for n in numbers} == {now.date().toordinal() % 7}
+
+
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_rotation_is_on_by_default(mock_liveness: MagicMock) -> None:
+    mock_liveness.return_value = _liveness()
+    now = datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)
+
+    summary = clean_stale_issues(_candidates(70), dry_run=True, now=now)
+
+    assert summary.inspected_count == 10

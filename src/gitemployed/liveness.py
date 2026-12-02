@@ -52,6 +52,8 @@ class LivenessResult:
     reason: str
     http_status: int | None = None
     signals: list[str] = field(default_factory=list)
+    # True if any attempt got HTTP 429, even when a retry then succeeded.
+    rate_limited: bool = False
 
 
 # Text phrases that explicitly indicate a role is no longer available.
@@ -421,7 +423,7 @@ def check_job_liveness(
                     retry_delay,
                 )
                 time.sleep(retry_delay)
-                return check_job_liveness(
+                retried = check_job_liveness(
                     clean_url,
                     session=req_session,
                     timeout=timeout,
@@ -429,10 +431,13 @@ def check_job_liveness(
                     max_retries_on_rate_limit=max_retries_on_rate_limit - 1,
                     retry_delay=retry_delay * 1.5,
                 )
+                retried.rate_limited = True
+                return retried
             return LivenessResult(
                 status=JobLivenessStatus.INCONCLUSIVE,
                 reason=f"HTTP {resp.status_code} (Rate limited or access denied)",
                 http_status=resp.status_code,
+                rate_limited=resp.status_code == 429,
             )
 
         if resp.status_code >= 500:

@@ -638,3 +638,29 @@ def test_check_job_liveness_linkedin_closed_no_cta_e2e() -> None:
     assert res.status == JobLivenessStatus.CLOSED
     assert res.http_status == 200
     assert any("no apply CTA in topcard" in sig for sig in res.signals)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"), [((200,), False), ((429, 200), True), ((429, 429), True)]
+)
+def test_check_job_liveness_reports_rate_limiting(
+    statuses: tuple[int, ...], expected: bool
+) -> None:
+    responses = [
+        MagicMock(
+            status_code=code,
+            url="https://www.linkedin.com/jobs/view/12345",
+            text="<html><body>Role</body></html>",
+        )
+        for code in statuses
+    ]
+    session = MagicMock()
+    session.get.side_effect = responses
+
+    result = check_job_liveness(
+        "https://www.linkedin.com/jobs/view/12345",
+        session=session,
+        retry_delay=0.0,
+    )
+
+    assert result.rate_limited is expected
