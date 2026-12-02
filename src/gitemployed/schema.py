@@ -427,6 +427,10 @@ class ResearchConfig(BaseModel):
             raise ValidationError(f"Failed to parse ResearchConfig: {msg}") from e
 
 
+# Shared by the config, the CLI and the cleaner so their defaults cannot drift.
+DEFAULT_ROTATION_DAYS = 7
+
+
 class StaleCleanupConfig(BaseModel):
     """Configuration for cleaning up inactive, expired job postings."""
 
@@ -437,6 +441,19 @@ class StaleCleanupConfig(BaseModel):
     limit: int | None = None
     include_bookmarked: bool = False
     request_delay: float = 0.0
+    # Each stale issue is checked once per this many days; 1 checks all daily.
+    rotation_days: int = DEFAULT_ROTATION_DAYS
+
+    @field_validator("rotation_days", mode="before")
+    @classmethod
+    def _validate_rotation_days(cls, v: Any) -> int:
+        if v is None:
+            return DEFAULT_ROTATION_DAYS
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ValidationError("stale_cleanup.rotation_days must be an integer.")
+        if v < 1:
+            raise ValidationError("stale_cleanup.rotation_days must be at least 1.")
+        return v
 
     @field_validator("enabled", "include_bookmarked", mode="before")
     @classmethod

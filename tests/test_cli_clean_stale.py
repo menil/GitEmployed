@@ -91,6 +91,8 @@ def test_cli_flag_overrides_passed_to_cleaner(
             "--include-bookmarked",
             "--delay",
             "3.0",
+            "--rotation-days",
+            "1",
         ],
     )
     monkeypatch.setenv("GITHUB_TOKEN", "fake_token")
@@ -105,6 +107,7 @@ def test_cli_flag_overrides_passed_to_cleaner(
     assert kwargs["dry_run"] is True
     assert kwargs["include_bookmarked"] is True
     assert kwargs["request_delay"] == 3.0
+    assert kwargs["rotation_days"] == 1
 
 
 @patch("gitemployed.cli.clean_stale.clean_stale_issues")

@@ -67,11 +67,12 @@ Before scraping new listings each day, `scrape-jobs.yml` runs `gitemployed-clean
 
 - **Liveness Inspection:** Checks the posting's `Apply URL` for HTTP `404`/`410`, career search redirects, and explicit closure badges (*"No longer accepting applications"*, *"Position has been filled"*).
 - **Safety Guards:** Rate-limiting responses (`HTTP 429`), bot challenges (`Cloudflare`), and authentication walls are treated as inconclusive and never cause false-positive closures. Issues tagged `want-to-apply` or containing comments from the user are preserved.
-- **Batch Pacing & Limits:** Checks all qualifying stale roles by default. Optional batch caps (`stale_cleanup.limit` or `--limit`) and inter-request pacing (`stale_cleanup.request_delay` or `--delay`) can be configured to manage large backlogs.
+- **Batch Pacing & Limits:** Each qualifying stale role is checked once every 7 days (`stale_cleanup.rotation_days` or `--rotation-days`; `1` checks all of them on every run). The group is picked by issue number, so a missed run or early stop delays those roles until their next turn. Optional batch caps (`stale_cleanup.limit` or `--limit`) and inter-request pacing (`stale_cleanup.request_delay` or `--delay`) can be configured to manage large backlogs.
+- **Rate-Limit Backoff:** After an `HTTP 429` the delay between checks doubles (1s up to 8s) and halves again after clean checks. The sweep stops early after 5 checks in a row stay rate limited, or after 5 minutes of added delay. Each day's group is checked in random order so an early stop does not always skip the same roles.
 - **Closure:** Roles confirmed closed are transitioned to `Mismatched/Closed` with the `expired` label, updated on Projects V2, and closed with an explanatory comment.
 - **Manual Sweep:** You can manually run a sweep locally or via CLI:
   ```bash
-  python -m gitemployed.cli.clean_stale --dry-run
+  python -m gitemployed.cli.clean_stale --dry-run --rotation-days 1
   ```
 
 ### Running the ESD Export

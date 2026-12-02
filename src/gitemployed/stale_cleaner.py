@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import datetime
 import logging
+import random
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,6 +20,7 @@ import requests
 
 from gitemployed.github_client import GitHubClient, extract_label_names
 from gitemployed.liveness import JobLivenessStatus, LivenessResult, check_job_liveness
+from gitemployed.schema import DEFAULT_ROTATION_DAYS
 from gitemployed.scraper import extract_apply_url
 from gitemployed.status_model import (
     EXPIRED_LABEL,
@@ -34,6 +37,58 @@ DEFAULT_BOT_LOGINS: frozenset[str] = frozenset(
         "github-actions",
     }
 )
+
+# Pacing after HTTP 429. Kept small because a sweep makes hundreds of checks
+# inside a job with a hard timeout.
+BACKOFF_BASE_SECONDS = 1.0
+BACKOFF_MAX_SECONDS = 8.0
+# Stop the sweep once throttling is clearly sustained...
+MAX_CONSECUTIVE_RATE_LIMITED = 5
+# ...or once backing off has cost this much of the job's time budget.
+MAX_TOTAL_BACKOFF_SECONDS = 300.0
+
+
+class RateLimitPacer:
+    """Adapt the delay between liveness checks to HTTP 429 responses.
+
+    The delay doubles after a throttled check and halves after a clean one, so
+    one stray 429 does not slow the rest of the sweep.
+    """
+
+    def __init__(self, request_delay: float = 0.0) -> None:
+        self.request_delay = request_delay
+        self.backoff = 0.0
+        self.total_backoff = 0.0
+        self.consecutive_exhausted = 0
+
+    @property
+    def tripped(self) -> bool:
+        return (
+            self.consecutive_exhausted >= MAX_CONSECUTIVE_RATE_LIMITED
+            or self.total_backoff >= MAX_TOTAL_BACKOFF_SECONDS
+        )
+
+    def wait(self) -> None:
+        """Sleep for the configured delay or the backoff, whichever is longer."""
+        delay = max(self.request_delay, self.backoff)
+        if delay > 0:
+            time.sleep(delay)
+        # Only time beyond the user's own pacing counts against the budget.
+        self.total_backoff += max(0.0, self.backoff - self.request_delay)
+
+    def record(self, result: LivenessResult) -> None:
+        """Update the backoff from the outcome of one check."""
+        if result.rate_limited:
+            self.backoff = min(
+                BACKOFF_MAX_SECONDS, max(BACKOFF_BASE_SECONDS, self.backoff * 2)
+            )
+        else:
+            halved = self.backoff / 2
+            self.backoff = halved if halved >= BACKOFF_BASE_SECONDS else 0.0
+
+        # "Exhausted" means the retry was throttled too, so nothing was learned.
+        exhausted = result.rate_limited and result.http_status == 429
+        self.consecutive_exhausted = self.consecutive_exhausted + 1 if exhausted else 0
 
 
 def is_bot_comment(
@@ -86,6 +141,7 @@ class StaleCleanupSummary:
     skipped_human_activity_count: int = 0
     skipped_bookmarked_count: int = 0
     skipped_no_url_count: int = 0
+    skipped_rate_limited_count: int = 0
     evaluations: list[StaleJobEvaluation] = field(default_factory=list)
 
 
@@ -143,6 +199,34 @@ def fetch_stale_candidate_issues(
     return candidates
 
 
+def select_rotation_group(
+    candidates: list[dict[str, Any]],
+    rotation_days: int,
+    now: datetime.datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Pick the candidates whose turn it is to be checked today.
+
+    Grouping by issue number needs no stored state, and an issue keeps its day
+    however many other issues are opened or closed.
+
+    Args:
+        candidates: All stale candidate issues.
+        rotation_days: Number of daily groups; 1 selects every candidate.
+        now: Optional injected current datetime.
+
+    Returns:
+        The candidates in today's group.
+    """
+    if rotation_days <= 1:
+        return candidates
+    today = (now or datetime.datetime.now(datetime.UTC)).date().toordinal()
+    return [
+        issue
+        for issue in candidates
+        if (issue.get("number") or 0) % rotation_days == today % rotation_days
+    ]
+
+
 def clean_stale_issues(
     gh_client: GitHubClient,
     days_inactive: int = 30,
@@ -152,6 +236,8 @@ def clean_stale_issues(
     session: requests.Session | None = None,
     now: datetime.datetime | None = None,
     request_delay: float = 0.0,
+    shuffle_fn: Callable[[list[dict[str, Any]]], None] | None = None,
+    rotation_days: int = DEFAULT_ROTATION_DAYS,
 ) -> StaleCleanupSummary:
     """Find and clean up stale, expired job search issues.
 
@@ -163,22 +249,57 @@ def clean_stale_issues(
         include_bookmarked: Whether to inspect 'want-to-apply' bookmarked roles.
         session: Optional injected requests.Session for URL inspection.
         now: Optional injected current datetime for testing.
-        request_delay: Delay in seconds between candidate liveness checks.
+        request_delay: Minimum delay in seconds between liveness checks; it
+            grows automatically while the job board returns HTTP 429.
+        shuffle_fn: In-place shuffle of the candidates, injectable for tests.
+        rotation_days: Split candidates into this many daily groups and check
+            only today's; 1 checks them all.
 
     Returns:
         StaleCleanupSummary object.
     """
+    rotating = rotation_days > 1
+    # When rotating, the cap applies to today's group, not to the search.
     candidates = fetch_stale_candidate_issues(
-        gh_client, days_inactive=days_inactive, limit=limit, now=now
+        gh_client,
+        days_inactive=days_inactive,
+        limit=None if rotating else limit,
+        now=now,
     )
+    if rotating:
+        total = len(candidates)
+        candidates = select_rotation_group(candidates, rotation_days, now=now)
+        logger.info(
+            "Rotation over %d days: checking %d of %d stale issues today",
+            rotation_days,
+            len(candidates),
+            total,
+        )
     summary = StaleCleanupSummary(inspected_count=len(candidates))
+
+    # A sweep can stop early, so vary the order to keep the same issues from
+    # being left unchecked run after run.
+    (shuffle_fn or random.shuffle)(candidates)
+    if rotating and limit is not None:
+        candidates = candidates[:limit]
+        summary.inspected_count = len(candidates)
 
     req_session = session or requests.Session()
     close_session = session is None
     evaluated_url_count = 0
+    pacer = RateLimitPacer(request_delay)
 
     try:
-        for issue in candidates:
+        for index, issue in enumerate(candidates):
+            if pacer.tripped:
+                summary.skipped_rate_limited_count = len(candidates) - index
+                logger.warning(
+                    "Stopping stale cleanup due to rate limiting; "
+                    "%d issues left unchecked.",
+                    summary.skipped_rate_limited_count,
+                )
+                break
+
             num = issue.get("number") or 0
             title = issue.get("title") or ""
             node_id = issue.get("node_id") or ""
@@ -252,8 +373,8 @@ def clean_stale_issues(
                 continue
 
             # Pacing delay between HTTP liveness checks to prevent rate limits
-            if evaluated_url_count > 0 and request_delay > 0:
-                time.sleep(request_delay)
+            if evaluated_url_count > 0:
+                pacer.wait()
             evaluated_url_count += 1
 
             # Evaluate Liveness
@@ -274,6 +395,8 @@ def clean_stale_issues(
                     )
                 )
                 continue
+
+            pacer.record(liveness)
 
             if liveness.status == JobLivenessStatus.OPEN:
                 logger.info("Issue #%d is still open: %s", num, liveness.reason)
@@ -374,10 +497,12 @@ def clean_stale_issues(
             req_session.close()
 
     logger.info(
-        "Stale cleanup completed: %d inspected, %d closed, %d active, %d inconclusive",
+        "Stale cleanup completed: %d inspected, %d closed, %d active, "
+        "%d inconclusive, %d unchecked (rate limited)",
         summary.inspected_count,
         summary.closed_count,
         summary.skipped_active_count,
         summary.skipped_inconclusive_count,
+        summary.skipped_rate_limited_count,
     )
     return summary

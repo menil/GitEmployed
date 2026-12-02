@@ -1239,6 +1239,19 @@ def test_settings_stale_cleanup_defaults() -> None:
     assert settings.stale_cleanup.limit is None
     assert settings.stale_cleanup.include_bookmarked is False
     assert settings.stale_cleanup.request_delay == 0.0
+    assert settings.stale_cleanup.rotation_days == 7
+
+
+def test_settings_stale_cleanup_rotation_days() -> None:
+    def parse(value):
+        data = {"stale_cleanup": {"rotation_days": value}}
+        return Settings.from_dict(data).stale_cleanup.rotation_days
+
+    assert parse(1) == 1
+    assert parse(None) == 7
+    for bad in (0, True, "7"):
+        with pytest.raises(ValidationError, match="rotation_days"):
+            parse(bad)
 
 
 def test_settings_with_stale_cleanup_parses() -> None:
