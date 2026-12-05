@@ -11,7 +11,8 @@ license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
     "pyyaml",
-    "python-jobspy",
+    # 1.5.0 renamed the loggers that search_backoff.py watches for HTTP 429
+    "python-jobspy>=1.5.0",
     # Direct deps for the Gmail integration (specs/gmail-integration.md
     # §5.1, §13.7). Gemini models are reached through litellm over HTTP, so
     # the deprecated google-generativeai SDK is not needed.
