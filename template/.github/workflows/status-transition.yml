@@ -21,10 +21,11 @@ jobs:
     # Any lifecycle label addition or issue closure owns a column move. The
     # reverse direction lives in project-status-sync.yml.
     # This list MUST stay in sync with `LIFECYCLE_LABELS` in
-    # src/gitemployed/status_model.py (the single source of truth).
+    # src/gitemployed/status_model.py (the single source of truth), plus
+    # `CLOSED_MISMATCH_REASON_LABELS`, which resolve to triage-mismatched.
     if: |
       github.event.action == 'closed' ||
-      (github.event.action == 'labeled' && contains(fromJSON('["triage-pending","ready-to-apply","applied","in-loop","offer-received","rejected","triage-mismatched"]'), github.event.label.name))
+      (github.event.action == 'labeled' && contains(fromJSON('["triage-pending","ready-to-apply","applied","in-loop","offer-received","rejected","triage-mismatched","duplicate","expired","tech-stack-mismatch","experience-mismatch","location-mismatch","salary-mismatch","industry-mismatch"]'), github.event.label.name))
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/menil/gitemployed:slim
