@@ -15,7 +15,7 @@ import pandas as pd
 
 logger = logging.getLogger("job_scraper")
 
-JOBSPY_LINKEDIN_LOGGER = "JobSpy:LinkedIn"
+JOBSPY_LINKEDIN_LOGGER = "jobspy.linkedin"
 # Coupled to JobSpy's wording; a contract test runs the real library against it.
 RATE_LIMIT_MESSAGE = "response status code 429"
 

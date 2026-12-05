@@ -120,6 +120,23 @@ def test_valid_settings_parsing() -> None:
     assert settings.research.model == "models/gemini-2.5-flash"
 
 
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("LinkedIn", "linkedin"),
+        (" indeed ", "indeed"),
+        ("ziprecruiter", "zip_recruiter"),
+        ("ZipRecruiter", "zip_recruiter"),
+    ],
+)
+def test_platform_names_are_normalized_for_jobspy(
+    configured: str, expected: str
+) -> None:
+    """JobSpy only accepts its exact site names and rejects the whole search."""
+    settings = Settings.from_dict({"search": {"platforms": [configured]}})
+    assert settings.search.platforms == [expected]
+
+
 def test_invalid_settings_types() -> None:
     """Test validation errors for invalid setting types, bounds, and booleans."""
     with pytest.raises(ValidationError, match="Settings data must be a dictionary"):

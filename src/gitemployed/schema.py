@@ -97,7 +97,10 @@ class SearchConfig(BaseModel):
             isinstance(p, str) and not isinstance(p, bool) for p in v
         ):
             raise ValidationError("search.platforms must be a list of strings.")
-        return v
+        # JobSpy accepts only its exact site names and fails the whole search
+        # otherwise, so forgive casing, padding and the "ziprecruiter" spelling.
+        names = (p.strip().lower() for p in v)
+        return ["zip_recruiter" if n == "ziprecruiter" else n for n in names]
 
     @field_validator("hours_old", mode="before")
     @classmethod
