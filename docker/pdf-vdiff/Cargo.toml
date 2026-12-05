@@ -1,0 +1,11 @@
+# Not built. Declares the pdf-vdiff release that the Dockerfile installs from
+# crates.io, in a form Dependabot can upgrade.
+[package]
+name = "gitemployed-pdf-vdiff-pin"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# The Dockerfile reads this line, so keep the `pdf-vdiff = "=x.y.z"` form.
+[dependencies]
+pdf-vdiff = "=0.1.6"

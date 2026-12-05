@@ -2,8 +2,6 @@
 # Uses the official rust:1-slim-bookworm (Rust 1.x stable) pinned by immutable digest
 FROM rust:1-slim-bookworm@sha256:24707e70a4f1e23d9a7b25202ec43126d28a52294b96aad5c670df1fd1f1d400 AS rust-builder
 ARG TARGETARCH
-ARG PDFIUM_VERSION=8125
-ARG PDF_VDIFF_TAG=pdf-vdiff-v0.1.6
 WORKDIR /build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -11,18 +9,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     pkg-config \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
 
+# The pdf-vdiff and PDFium versions live in manifests under docker/ because
+# Dependabot can upgrade those but not Dockerfile ARGs.
+COPY docker/pdf-vdiff/Cargo.toml pins/Cargo.toml
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    cargo install --git https://github.com/menil/pdf-vdiff.git --tag "${PDF_VDIFF_TAG}" --locked --root /opt/pdf-vdiff
+    version="$(sed -n 's/^pdf-vdiff = "=\(.*\)"$/\1/p' pins/Cargo.toml)" && \
+    test -n "${version}" && \
+    cargo install pdf-vdiff --version "${version}" --locked --root /opt/pdf-vdiff
 
-RUN mkdir -p /opt/pdf-vdiff/lib && \
+COPY docker/pdfium/pdfium.csproj pins/pdfium.csproj
+RUN version="$(sed -n 's/.*Include="bblanchon.PDFium.Linux" Version="\([^"]*\)".*/\1/p' pins/pdfium.csproj)" && \
+    test -n "${version}" && \
     case "${TARGETARCH:-amd64}" in \
-      "arm64") PDFIUM_FILE="pdfium-linux-arm64.tgz" ;; \
-      *)       PDFIUM_FILE="pdfium-linux-x64.tgz" ;; \
+      "arm64") PDFIUM_ARCH="arm64" ;; \
+      *)       PDFIUM_ARCH="x64" ;; \
     esac && \
-    curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/${PDFIUM_VERSION}/${PDFIUM_FILE}" | tar -xz -C /opt/pdf-vdiff/lib/
+    curl -fsSL -o pdfium.nupkg "https://api.nuget.org/v3-flatcontainer/bblanchon.pdfium.linux/${version}/bblanchon.pdfium.linux.${version}.nupkg" && \
+    unzip -j pdfium.nupkg "runtimes/linux-${PDFIUM_ARCH}/native/libpdfium.so" -d /opt/pdf-vdiff/lib/
 
 # Stage 2: Base runner environment
 # Minimal shared environment with Python 3.14, git, gh, curl, and uv (pinned by digest)
@@ -71,7 +78,7 @@ COPY --from=oven/bun@sha256:ec06c3b6cea04192ae6770c434f668ca41d343ad19fa6472216c
 
 # Install pdf-vdiff binary and pdfium library from builder stage
 COPY --from=rust-builder /opt/pdf-vdiff/bin/pdf-vdiff /usr/local/bin/pdf-vdiff
-COPY --from=rust-builder /opt/pdf-vdiff/lib/lib/libpdfium.so /usr/local/lib/libpdfium.so
+COPY --from=rust-builder /opt/pdf-vdiff/lib/libpdfium.so /usr/local/lib/libpdfium.so
 RUN ldconfig
 
 # Point Puppeteer (used by `resumed export`) at the apt-installed Chromium

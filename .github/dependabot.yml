@@ -42,6 +42,24 @@ updates:
           - "patch"
     open-pull-requests-limit: 5
 
+  # pdf-vdiff and PDFium for the runner image. The manifests under docker/
+  # exist only so these two can be upgraded; the Dockerfile reads them.
+  - package-ecosystem: cargo
+    directory: /docker/pdf-vdiff
+    schedule:
+      interval: weekly
+    labels:
+      - "dependencies"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: nuget
+    directory: /docker/pdfium
+    schedule:
+      interval: weekly
+    labels:
+      - "dependencies"
+    open-pull-requests-limit: 5
+
   - package-ecosystem: pip
     directory: /
     schedule:
