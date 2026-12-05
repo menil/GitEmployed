@@ -737,6 +737,36 @@ def test_process_message_resolved_terminal_status_closes_issue_end_to_end() -> N
     assert "msg-1" in processed
 
 
+@pytest.mark.parametrize(
+    ("current_label", "status"),
+    [
+        ("in-loop", "applied"),
+        ("offer-received", "applied"),
+        ("offer-received", "interviewing"),
+    ],
+)
+def test_process_message_does_not_downgrade_later_stage(
+    current_label: str, status: str
+) -> None:
+    """A delayed/out-of-order email must not regress an issue that is already
+    at a later lifecycle stage."""
+    candidate = make_candidate(42)
+    gh = FakeGmailGitHubClient(
+        issues=[gh_issue(42, node_id="ND_42", labels=[current_label])]
+    )
+    processed, _match_mock = _run_process_message(
+        gh=gh,
+        candidate_pool=[candidate],
+        prefilter_result=PreFilterResult(tier="one_hit", candidates=[candidate]),
+        match_result=EmailMatchResult(
+            issue_number=42, status=status, summary="Thanks for applying"
+        ),
+    )
+    assert gh.added_labels == []
+    assert gh.posted_comments == []
+    assert "msg-1" in processed
+
+
 def test_process_message_resolved_match_already_commented_skips_execute_action() -> (
     None
 ):
