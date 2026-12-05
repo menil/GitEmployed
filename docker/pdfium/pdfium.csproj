@@ -9,6 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- The Dockerfile reads this line, so keep it on one line. -->
-    <PackageReference Include="bblanchon.PDFium.Linux" Version="158.0.8125" />
+    <PackageReference Include="bblanchon.PDFium.Linux" Version="160.0.8193" />
   </ItemGroup>
 </Project>
