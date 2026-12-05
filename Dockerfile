@@ -26,7 +26,7 @@ RUN mkdir -p /opt/pdf-vdiff/lib && \
 
 # Stage 2: Base runner environment
 # Minimal shared environment with Python 3.14, git, gh, curl, and uv (pinned by digest)
-FROM python:3.14-slim-bookworm@sha256:48b13b003dda20b16f9442b8475aa05fe21bf6579a8c881db92ffb4d8fd20f83 AS runner-base
+FROM python:3.15-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS runner-base
 
 # Prevent interactive prompts during apt package installation
 ENV DEBIAN_FRONTEND=noninteractive
