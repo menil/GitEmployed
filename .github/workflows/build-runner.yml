@@ -8,6 +8,7 @@ on:
       - 'v[0-9]*'
     paths:
       - 'Dockerfile'
+      - 'docker/**'
       - 'pyproject.toml'
       - 'uv.lock'
       - 'src/**'
@@ -15,6 +16,7 @@ on:
   pull_request:
     paths:
       - 'Dockerfile'
+      - 'docker/**'
       - 'pyproject.toml'
       - 'uv.lock'
       - 'src/**'

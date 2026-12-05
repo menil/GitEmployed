@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Not built. Declares the PDFium build whose Linux library the Dockerfile
+    downloads from NuGet, in a form Dependabot can upgrade. The last number of
+    the version is the chromium/NNNN release of bblanchon/pdfium-binaries.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The Dockerfile reads this line, so keep it on one line. -->
+    <PackageReference Include="bblanchon.PDFium.Linux" Version="158.0.8125" />
+  </ItemGroup>
+</Project>
