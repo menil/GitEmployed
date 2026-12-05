@@ -1,6 +1,6 @@
 # Stage 1: Build pdf-vdiff Rust CLI and download pdfium shared library
 # Uses the official rust:1-slim-bookworm (Rust 1.x stable) pinned by immutable digest
-FROM rust:1-slim-bookworm@sha256:24707e70a4f1e23d9a7b25202ec43126d28a52294b96aad5c670df1fd1f1d400 AS rust-builder
+FROM rust:1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS rust-builder
 ARG TARGETARCH
 WORKDIR /build
 
