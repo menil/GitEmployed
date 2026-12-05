@@ -8,4 +8,4 @@ publish = false
 
 # The Dockerfile reads this line, so keep the `pdf-vdiff = "=x.y.z"` form.
 [dependencies]
-pdf-vdiff = "=0.1.6"
+pdf-vdiff = "=0.1.7"
