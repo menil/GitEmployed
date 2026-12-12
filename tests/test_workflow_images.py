@@ -6,10 +6,14 @@ container init per run), while anything that renders or compiles resumes must
 stay on :latest.
 """
 
+import json
+import re
 from pathlib import Path
 
 import pytest
 import yaml
+
+from gitemployed.status_model import CLOSED_MISMATCH_REASON_LABELS, LIFECYCLE_LABELS
 
 WORKFLOWS_DIR = Path(__file__).parent.parent / "template/.github/workflows"
 SLIM_IMAGE = "ghcr.io/menil/gitemployed:slim"
@@ -76,3 +80,15 @@ def test_every_workflow_is_classified() -> None:
     assert len(classified) == len(set(classified)), "workflow listed twice"
     on_disk = {path.name for path in WORKFLOWS_DIR.glob("*.yml")}
     assert on_disk == set(classified)
+
+
+def test_status_transition_triggers_on_mismatch_reason_labels() -> None:
+    """Labeling an open issue with a mismatch reason moves its column."""
+    data = yaml.safe_load(
+        (WORKFLOWS_DIR / "status-transition.yml").read_text(encoding="utf-8")
+    )
+    condition = data["jobs"]["transition"]["if"]
+    match = re.search(r"fromJSON\('(\[.*?\])'\)", condition)
+    assert match
+    triggers = set(json.loads(match.group(1)))
+    assert triggers >= LIFECYCLE_LABELS | CLOSED_MISMATCH_REASON_LABELS
