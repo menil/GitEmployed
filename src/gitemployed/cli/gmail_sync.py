@@ -29,6 +29,7 @@ from gitemployed.assistant import (
     ACTION_STATUS_UPDATE,
     GMAIL_NOTICE_MARKER,
     STATUS_CONFIRMATION_MARKER,
+    STATUS_LABELS,
     VALID_STATUSES,
     AgentAction,
 )
@@ -53,6 +54,11 @@ from gitemployed.loader import load_resume, load_settings
 from gitemployed.schema import GmailConfig, Resume, Settings
 
 logger = logging.getLogger("gitemployed.gmail_sync")
+
+# Forward-only order of the non-terminal lifecycle labels. An email may move
+# an issue up this ladder but never down it; `rejected` is terminal and is
+# deliberately absent so it is always applied.
+_FORWARD_STAGE_RANK = {"applied": 0, "in-loop": 1, "offer-received": 2}
 
 # POSIX exit code for temporary quota/rate-limit failure (EX_TEMPFAIL),
 # matching respond.py's/triage.py's existing convention.
@@ -437,6 +443,22 @@ def process_message(
     issue = gh_client.get_issue(matched_candidate.number)
     issue_node_id = issue.get("node_id")
     current_labels = extract_label_names(issue.get("labels", []))
+
+    new_rank = _FORWARD_STAGE_RANK.get(STATUS_LABELS[match_result.status])
+    current_rank = max(
+        (_FORWARD_STAGE_RANK.get(label, -1) for label in current_labels),
+        default=-1,
+    )
+    if new_rank is not None and new_rank < current_rank:
+        # An older/delayed email (e.g. an acknowledgment receipt) must not
+        # regress an application that has already moved further along.
+        logger.info(
+            "Message %s would downgrade issue #%d; skipping.",
+            message_id,
+            matched_candidate.number,
+        )
+        processed[message_id] = _normalize_message_date(message.date)
+        return
 
     reply = (
         f"{match_result.summary}\n\n{permalink}" if match_result.summary else permalink
