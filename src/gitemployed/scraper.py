@@ -1269,7 +1269,7 @@ def run_scraper(
             if "linkedin" in platforms:
                 extra_kwargs["linkedin_fetch_description"] = False
 
-            jobs_df = search_with_backoff(
+            search = search_with_backoff(
                 scrape_fn,
                 site_name=platforms,
                 search_term=query,
@@ -1280,6 +1280,7 @@ def run_scraper(
                 results_wanted=results_wanted,
                 **extra_kwargs,
             )
+            jobs_df = search.jobs
 
             if jobs_df.empty:
                 logger.info("No job postings found for query: '%s'", query)
@@ -1406,7 +1407,8 @@ def run_scraper(
                 logger.info(
                     "Query summary for '%s': fetched=%d, duplicates=%d (%s), "
                     "skipped_location=%d, skipped_work_type=%d, "
-                    "skipped_no_description=%d, published=%d, failed=%d",
+                    "skipped_no_description=%d, published=%d, failed=%d, "
+                    "search_status=%s, rate_limit_retries=%d",
                     query,
                     len(jobs_df),
                     sum(dup_counts.values()),
@@ -1416,6 +1418,8 @@ def run_scraper(
                     skipped_no_description,
                     new_listings_count,
                     failed_count,
+                    search.status,
+                    search.rate_limit_retries,
                 )
 
         except Exception as e:

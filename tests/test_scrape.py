@@ -1777,6 +1777,54 @@ def test_run_scraper_logs_per_query_summary(caplog) -> None:
     assert "skipped_no_description=1" in message
     assert "published=1" in message
     assert "failed=0" in message
+    assert "search_status=complete" in message
+    assert "rate_limit_retries=0" in message
+
+
+@pytest.mark.parametrize(
+    ("status", "retries"), [("complete", 0), ("capped", 1), ("throttled", 3)]
+)
+def test_query_summary_reports_search_status(caplog, status, retries) -> None:
+    from gitemployed.search_backoff import SearchResult
+
+    mock_settings = MagicMock()
+    mock_settings.search.enabled = True
+    mock_settings.search.work_preference = "remote"
+    mock_settings.search.platforms = ["linkedin"]
+    mock_settings.search.job_type = "fulltime"
+    mock_settings.search.hours_old = 48
+    mock_settings.search.results_wanted = 50
+    mock_settings.search.combine_skills_with_or = True
+    mock_settings.custom_queries = ["Backend Engineer"]
+    mock_settings.projects_v2 = None
+    mock_resume = MagicMock()
+    mock_resume.basics.location = None
+    mock_resume.skills = []
+    result = SearchResult(
+        pd.DataFrame([{"site": "linkedin", "job_url": "https://x/1"}]),
+        status,
+        retries,
+    )
+
+    with (
+        patch("gitemployed.scraper.load_settings", return_value=mock_settings),
+        patch("gitemployed.scraper.load_resume", return_value=mock_resume),
+        patch("gitemployed.scraper.search_with_backoff", return_value=result),
+        patch("gitemployed.scraper.time.sleep"),
+        caplog.at_level("INFO", logger="job_scraper"),
+    ):
+        run_scraper(
+            dry_run=True,
+            github_client=MagicMock(),
+            scrape_fn=MagicMock(),
+            fetch_description_fn=MagicMock(return_value=None),
+        )
+
+    summaries = [r for r in caplog.records if "Query summary" in r.getMessage()]
+    assert len(summaries) == 1
+    message = summaries[0].getMessage()
+    assert f"search_status={status}" in message
+    assert f"rate_limit_retries={retries}" in message
 
 
 def test_linkedin_throttle_trips_and_skips_further_requests() -> None:
