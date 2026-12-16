@@ -478,6 +478,11 @@ def clean_stale_issues(
                 # 3. Close the GitHub issue
                 gh_client.close_issue(num)
 
+                # 4. Re-assert the column once GitHub's "closed -> Done"
+                # automation has settled
+                if gh_client.project_id and node_id:
+                    gh_client.ensure_project_status(node_id, status_name)
+
                 summary.closed_count += 1
                 summary.evaluations.append(
                     StaleJobEvaluation(
