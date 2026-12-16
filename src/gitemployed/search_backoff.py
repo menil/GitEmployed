@@ -9,7 +9,8 @@ search from an exhausted one is to watch JobSpy's own logger.
 import logging
 import time
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import pandas as pd
 
@@ -23,6 +24,23 @@ SEARCH_MAX_RETRIES = 3
 SEARCH_BACKOFF_BASE_SECONDS = 15.0
 # LinkedIn's guest search returns 10 postings per request.
 LINKEDIN_PAGE_SIZE = 10
+
+
+SearchStatus = Literal["complete", "capped", "throttled"]
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    """Jobs found plus how the search ended.
+
+    ``status`` is ``throttled`` when LinkedIn rate-limited the search and it
+    stopped short of ``results_wanted``, ``capped`` when a site returned all the
+    results asked for (more may exist), and ``complete`` otherwise.
+    """
+
+    jobs: pd.DataFrame
+    status: SearchStatus
+    rate_limit_retries: int
 
 
 class _RateLimitDetector(logging.Handler):
@@ -58,6 +76,15 @@ def _linkedin_count(jobs: pd.DataFrame) -> int:
     return int((jobs["site"] == "linkedin").sum())
 
 
+def _is_capped(jobs: pd.DataFrame, results_wanted: int) -> bool:
+    """Whether any single site returned as many results as were wanted."""
+    if jobs.empty:
+        return False
+    if "site" not in jobs.columns:
+        return len(jobs) >= results_wanted
+    return int(jobs["site"].value_counts().max()) >= results_wanted
+
+
 def _merge(collected: pd.DataFrame, extra: pd.DataFrame) -> pd.DataFrame:
     """Append resumed results, dropping postings that were already returned."""
     frames = [frame for frame in (collected, extra) if not frame.empty]
@@ -75,7 +102,7 @@ def search_with_backoff(
     *,
     results_wanted: int,
     **search_kwargs: Any,
-) -> pd.DataFrame:
+) -> SearchResult:
     """Search, then resume with exponential backoff while LinkedIn throttles.
 
     Args:
@@ -85,7 +112,8 @@ def search_with_backoff(
         **search_kwargs: Other arguments for ``scrape_fn``.
 
     Returns:
-        All results collected, which may still be short if throttling persists.
+        The results collected, which may still be short if throttling persists,
+        with how the search ended and how many resume attempts it used.
     """
     sleep = sleep_fn or time.sleep
     jobs, rate_limited = _search_once(
@@ -128,7 +156,8 @@ def search_with_backoff(
             break
         jobs = _merge(jobs, extra)
 
-    if rate_limited and _linkedin_count(jobs) < results_wanted:
+    throttled = rate_limited and _linkedin_count(jobs) < results_wanted
+    if throttled:
         logger.warning(
             "Search cut short by LinkedIn rate limiting: got %d of %d results "
             "after %d retries; some postings may be missing.",
@@ -144,4 +173,11 @@ def search_with_backoff(
             _linkedin_count(jobs),
             results_wanted,
         )
-    return jobs
+    status: SearchStatus = (
+        "throttled"
+        if throttled
+        else "capped"
+        if _is_capped(jobs, results_wanted)
+        else "complete"
+    )
+    return SearchResult(jobs, status, retries)
