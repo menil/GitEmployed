@@ -41,13 +41,13 @@ class FakeSearch:
 
 def _run(fake: FakeSearch, wanted: int = 20, sites: list[str] | None = None):
     waits: list[float] = []
-    jobs = search_with_backoff(
+    result = search_with_backoff(
         fake,
         sleep_fn=waits.append,
         site_name=sites or ["linkedin"],
         results_wanted=wanted,
     )
-    return jobs, waits
+    return result.jobs, waits
 
 
 def test_unthrottled_short_result_is_not_retried(caplog) -> None:
@@ -139,6 +139,42 @@ def test_detector_is_removed_when_search_raises() -> None:
     assert jobspy_logger.handlers == before
 
 
+def _result(fake: FakeSearch, wanted: int = 20):
+    return search_with_backoff(
+        fake,
+        sleep_fn=lambda _s: None,
+        site_name=["linkedin"],
+        results_wanted=wanted,
+    )
+
+
+def test_status_complete_when_short_without_rate_limit() -> None:
+    result = _result(FakeSearch((_jobs(1), False)))
+    assert (result.status, result.rate_limit_retries) == ("complete", 0)
+
+
+def test_status_complete_after_resume_ends_short() -> None:
+    result = _result(FakeSearch((_jobs(1), True), (_jobs(2), False)))
+    assert (result.status, result.rate_limit_retries) == ("complete", 1)
+
+
+def test_status_capped_when_all_wanted_results_returned() -> None:
+    result = _result(FakeSearch((_jobs(1, 2), False)), wanted=2)
+    assert result.status == "capped"
+
+
+def test_status_capped_after_resume_fills_the_window() -> None:
+    fake = FakeSearch((_jobs(*range(10)), True), (_jobs(*range(10, 20)), False))
+    result = _result(fake)
+    assert (result.status, result.rate_limit_retries) == ("capped", 1)
+
+
+def test_status_throttled_when_retries_exhausted() -> None:
+    empty = (pd.DataFrame(), True)
+    result = _result(FakeSearch(empty, empty, empty, empty))
+    assert (result.status, result.rate_limit_retries) == ("throttled", 3)
+
+
 def _response(status: int, ids: range = range(0)) -> requests.Response:
     cards = "".join(
         f'<div class="base-search-card" data-entity-urn="urn:li:jobPosting:{i}">'
@@ -161,13 +197,15 @@ def test_real_jobspy_429_is_detected_and_resumed() -> None:
         patch("jobspy.linkedin.time.sleep"),
     ):
         waits: list[float] = []
-        jobs = search_with_backoff(
+        result = search_with_backoff(
             scrape_jobs,
             sleep_fn=waits.append,
             site_name=["linkedin"],
             search_term="engineer",
             results_wanted=20,
         )
-    assert len(jobs) == 15
+    assert len(result.jobs) == 15
+    assert result.status == "complete"
+    assert result.rate_limit_retries == 1
     assert waits == [15.0]
     assert request.call_args_list[-1].kwargs["params"]["start"] == 10
