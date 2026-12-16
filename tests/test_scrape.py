@@ -9,6 +9,7 @@ import pytest
 from gitemployed.github_client import GitHubClientError
 from gitemployed.scraper import (
     CompanyDeduplicationStore,
+    DuplicateKind,
     LinkedInThrottle,
     ScrapedJob,
     _is_linkedin_url,
@@ -1088,6 +1089,9 @@ def test_company_deduplication_store() -> None:
     is_dup, reason = store.is_duplicate(dup_job_url)
     assert is_dup is True
     assert "matching job identifier 'linkedin:4421986211'" in reason
+    match = store.find_duplicate(dup_job_url)
+    assert match is not None
+    assert match[0] is DuplicateKind.JOB_ID
 
     # 2. Company + Role title duplicate (even if URL is different/reposted)
     dup_job_title = ScrapedJob(
@@ -1102,6 +1106,9 @@ def test_company_deduplication_store() -> None:
     is_dup, reason = store.is_duplicate(dup_job_title)
     assert is_dup is True
     assert "matching role title" in reason
+    match = store.find_duplicate(dup_job_title)
+    assert match is not None
+    assert match[0] is DuplicateKind.ROLE_TITLE
 
     # 3. New job from same company
     new_job = ScrapedJob(
@@ -1698,6 +1705,78 @@ def test_run_scraper_skips_job_when_description_missing_then_retries() -> None:
         mock_github_client.create_issue.call_args[1]["title"]
         == "[RemoteTech Inc] Backend Engineer"
     )
+
+
+def test_run_scraper_logs_per_query_summary(caplog) -> None:
+    """One INFO summary line per query reconciles every fetched job."""
+    mock_github_client = MagicMock()
+    mock_github_client.repo = "owner/repo"
+    mock_github_client.project_id = None
+    mock_github_client.search_issues.return_value = []
+
+    def _row(url: str, description: str | None) -> dict:
+        return {
+            "company": f"Co {url[-1]}",
+            "title": "Backend Engineer",
+            "location": "United States",
+            "description": description,
+            "job_url": url,
+            "site": "linkedin",
+        }
+
+    jobs_df = pd.DataFrame(
+        [
+            _row("https://linkedin.com/jobs/view/1", "Fully remote backend role."),
+            # Same URL as the first row -> duplicate
+            _row("https://linkedin.com/jobs/view/1", "Fully remote backend role."),
+            # Description cannot be fetched
+            _row("https://linkedin.com/jobs/view/2", None),
+            # On-site role while remote is wanted
+            _row("https://linkedin.com/jobs/view/3", "On-site only, in the office."),
+        ]
+    )
+
+    mock_settings = MagicMock()
+    mock_settings.search.enabled = True
+    mock_settings.search.work_preference = "remote"
+    mock_settings.search.platforms = ["linkedin"]
+    mock_settings.search.job_type = "fulltime"
+    mock_settings.search.hours_old = 48
+    mock_settings.search.results_wanted = 50
+    mock_settings.search.combine_skills_with_or = True
+    mock_settings.custom_queries = ["Backend Engineer"]
+    mock_settings.projects_v2 = None
+
+    mock_resume = MagicMock()
+    mock_resume.basics.location = MagicMock(
+        city="Seattle", state="WA", country_code="US"
+    )
+    mock_resume.skills = []
+
+    with (
+        patch("gitemployed.scraper.load_settings", return_value=mock_settings),
+        patch("gitemployed.scraper.load_resume", return_value=mock_resume),
+        patch("gitemployed.scraper.time.sleep"),
+        caplog.at_level("INFO", logger="job_scraper"),
+    ):
+        run_scraper(
+            dry_run=False,
+            github_client=mock_github_client,
+            scrape_fn=MagicMock(return_value=jobs_df),
+            fetch_description_fn=MagicMock(return_value=None),
+        )
+
+    summaries = [r for r in caplog.records if "Query summary" in r.getMessage()]
+    assert len(summaries) == 1
+    message = summaries[0].getMessage()
+    assert "'Backend Engineer'" in message
+    assert "fetched=4" in message
+    assert "duplicates=1 (job_id=1)" in message
+    assert "skipped_location=0" in message
+    assert "skipped_work_type=1" in message
+    assert "skipped_no_description=1" in message
+    assert "published=1" in message
+    assert "failed=0" in message
 
 
 def test_linkedin_throttle_trips_and_skips_further_requests() -> None:

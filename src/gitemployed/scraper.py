@@ -11,8 +11,10 @@ import random
 import re
 import time
 import urllib.parse
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 import pandas as pd
@@ -399,6 +401,18 @@ def fetch_company_existing_records(
     return existing_roles, existing_urls
 
 
+class DuplicateKind(StrEnum):
+    """Stable category of a duplicate match, used to bucket the query summary.
+
+    Kept separate from the human-readable reason so summary counts never depend
+    on parsing message text.
+    """
+
+    JOB_ID = "job_id"
+    APPLY_URL = "apply_url"
+    ROLE_TITLE = "role_title"
+
+
 class CompanyDeduplicationStore:
     """Run-local memoized deduplication store querying GitHub on demand per company."""
 
@@ -440,14 +454,14 @@ class CompanyDeduplicationStore:
         self._last_search_time = time.time()
         self._cache[comp_key] = (roles, urls)
 
-    def is_duplicate(self, job: ScrapedJob) -> tuple[bool, str]:
-        """Check whether the scraped job is a duplicate via URL or company+role title.
+    def find_duplicate(self, job: ScrapedJob) -> tuple[DuplicateKind, str] | None:
+        """Find the first duplicate match for the job, if any.
 
         Args:
             job: ScrapedJob instance to evaluate.
 
         Returns:
-            Tuple of (is_duplicate: bool, reason: str).
+            Tuple of (kind, human-readable reason), or None if not a duplicate.
         """
         self._ensure_company_cached(job.company)
         comp_key = job.company.strip().lower()
@@ -458,19 +472,31 @@ class CompanyDeduplicationStore:
             job_id = extract_job_identifier(job.apply_url)
             norm_url = normalize_job_url(job.apply_url).lower()
             if job_id and job_id in urls:
-                return True, f"matching job identifier '{job_id}'"
+                return DuplicateKind.JOB_ID, f"matching job identifier '{job_id}'"
             if norm_url and norm_url in urls:
-                return True, f"matching apply URL '{norm_url}'"
+                return DuplicateKind.APPLY_URL, f"matching apply URL '{norm_url}'"
 
         # Tier 2: Company + Role Title Match
         role_key = job.title.strip().lower()
         if role_key in roles:
             return (
-                True,
+                DuplicateKind.ROLE_TITLE,
                 f"matching role title '{job.title}' for company '{job.company}'",
             )
 
-        return False, ""
+        return None
+
+    def is_duplicate(self, job: ScrapedJob) -> tuple[bool, str]:
+        """Check whether the scraped job is a duplicate via URL or company+role title.
+
+        Args:
+            job: ScrapedJob instance to evaluate.
+
+        Returns:
+            Tuple of (is_duplicate: bool, reason: str).
+        """
+        match = self.find_duplicate(job)
+        return (True, match[1]) if match else (False, "")
 
     def record_job(self, job: ScrapedJob) -> None:
         """Record a newly published job in the in-memory cache.
@@ -1260,6 +1286,11 @@ def run_scraper(
             else:
                 logger.info("Found %d jobs for query: '%s'", len(jobs_df), query)
                 new_listings_count = 0
+                dup_counts: Counter[DuplicateKind] = Counter()
+                skipped_location = 0
+                skipped_work_type = 0
+                skipped_no_description = 0
+                failed_count = 0
 
                 # Iterate over native dicts to avoid iterrows() Series allocation
                 # overhead as recommended in review audits.
@@ -1284,12 +1315,15 @@ def run_scraper(
                             resume.basics.location.city or "",
                             resume.basics.location.state or "",
                         )
+                        skipped_location += 1
                         continue
 
                     # Check for duplicates via CompanyDeduplicationStore
                     # (uses URL, company, and title only)
-                    is_dup, dup_reason = dedup_store.is_duplicate(job)
-                    if is_dup:
+                    duplicate = dedup_store.find_duplicate(job)
+                    if duplicate:
+                        dup_kind, dup_reason = duplicate
+                        dup_counts[dup_kind] += 1
                         logger.debug(
                             "Skipping duplicate role (%s): [%s] %s",
                             dup_reason,
@@ -1322,6 +1356,7 @@ def run_scraper(
                                 job.company,
                                 job.title,
                             )
+                            skipped_no_description += 1
                             continue
 
                     # Filter by work preference type (now with full description).
@@ -1343,6 +1378,7 @@ def run_scraper(
                             job.title,
                             job.location,
                         )
+                        skipped_work_type += 1
                         continue
 
                     try:
@@ -1350,6 +1386,7 @@ def run_scraper(
                         new_listings_count += 1
                         dedup_store.record_job(job)
                     except Exception as ie:
+                        failed_count += 1
                         logger.error(
                             "Failed to process job '%s' by '%s': %s",
                             job.title,
@@ -1361,6 +1398,24 @@ def run_scraper(
                     "Processed %d new roles for query: '%s'",
                     new_listings_count,
                     query,
+                )
+                dup_breakdown = (
+                    ", ".join(f"{k}={v}" for k, v in sorted(dup_counts.items()))
+                    or "none"
+                )
+                logger.info(
+                    "Query summary for '%s': fetched=%d, duplicates=%d (%s), "
+                    "skipped_location=%d, skipped_work_type=%d, "
+                    "skipped_no_description=%d, published=%d, failed=%d",
+                    query,
+                    len(jobs_df),
+                    sum(dup_counts.values()),
+                    dup_breakdown,
+                    skipped_location,
+                    skipped_work_type,
+                    skipped_no_description,
+                    new_listings_count,
+                    failed_count,
                 )
 
         except Exception as e:
