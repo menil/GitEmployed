@@ -280,6 +280,37 @@ def test_clean_stale_issues_executes_closure(mock_liveness: MagicMock) -> None:
     client.close_issue.assert_called_with(40)
 
 
+@patch("gitemployed.stale_cleaner.check_job_liveness")
+def test_clean_stale_issues_reasserts_column_after_close(
+    mock_liveness: MagicMock,
+) -> None:
+    client = MagicMock(spec=GitHubClient)
+    client.repo = "owner/repo"
+    client.project_id = "PVT_123"
+    client.search_issues.return_value = [
+        {
+            "number": 40,
+            "title": "Expired Job",
+            "node_id": "I_kwDOULLkss40",
+            "labels": [{"name": "ready-to-apply"}, {"name": "fit:A"}],
+            "body": "- **Apply URL:** https://example.com/job/40",
+        }
+    ]
+    client.list_comments.return_value = []
+    mock_liveness.return_value = LivenessResult(
+        status=JobLivenessStatus.CLOSED, reason="No longer accepting applications"
+    )
+
+    clean_stale_issues(client, days_inactive=30, dry_run=False, rotation_days=1)
+
+    # GitHub's native "closed -> Done" automation must not win the race.
+    names = [c[0] for c in client.method_calls]
+    assert names.index("close_issue") < names.index("ensure_project_status")
+    client.ensure_project_status.assert_called_once_with(
+        "I_kwDOULLkss40", "Mismatched/Closed"
+    )
+
+
 @patch("gitemployed.stale_cleaner.time.sleep")
 @patch("gitemployed.stale_cleaner.check_job_liveness")
 def test_clean_stale_issues_paces_requests(
